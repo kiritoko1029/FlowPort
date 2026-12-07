@@ -1,0 +1,96 @@
+name: Build installers
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2022, target: Windows-x64 }
+          - { runner: macos-15, target: macOS-arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Read package version
+        shell: python
+        run: |
+          import os, plistlib
+          from pathlib import Path
+          version = plistlib.loads(Path("Info.plist").read_bytes())["CFBundleShortVersionString"]
+          if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != "v" + version:
+              raise SystemExit("Tag and Info.plist version differ")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              print("APP_VERSION=" + version, file=env)
+      - run: go test ./...
+      - run: python -m pip install mitmproxy_rs==0.12.16 pyinstaller==6.22.3
+      - run: python build.py
+      - name: Package and test Windows setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (!$iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=$env:APP_VERSION" packaging/windows.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $setup = (Get-ChildItem build/installers/*.exe).FullName
+          $install = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+          if ($install.ExitCode) { exit $install.ExitCode }
+          & "$env:ProgramFiles\FlowPort\engine\flowport-engine.exe" --help
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package and test macOS installer
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          mkdir -p build/installers
+          pkg="build/installers/FlowPort-${APP_VERSION}-macOS-arm64.pkg"
+          pkgbuild --component build/FlowPort.app --install-location /Applications \
+            --identifier local.flowport.desktop.pkg --version "$APP_VERSION" "$pkg"
+          sudo installer -pkg "$pkg" -target /
+          app=/Applications/FlowPort.app
+          test -s "$app/Contents/Resources/flowport.icns"
+          "$app/Contents/MacOS/engine/flowport-engine" --help
+          lipo -verify_arch arm64 "$app/Contents/MacOS/FlowPort"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlowPort-${{ matrix.target }}
+          path: build/installers/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+      - name: Publish installers and checksums
+        working-directory: installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum *.exe *.pkg > SHA256SUMS.txt
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" *.exe *.pkg SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" *.exe *.pkg SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "FlowPort $GITHUB_REF_NAME" --generate-notes
+          fi
