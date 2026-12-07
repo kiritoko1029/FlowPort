@@ -68,7 +68,7 @@ jobs:
           app=/Applications/FlowPort.app
           test -s "$app/Contents/Resources/flowport.icns"
           "$app/Contents/Resources/engine/flowport-engine" --help
-          lipo -verify_arch arm64 "$app/Contents/MacOS/FlowPort"
+          lipo "$app/Contents/MacOS/FlowPort" -verify_arch arm64
       - uses: actions/upload-artifact@v4
         with:
           name: FlowPort-${{ matrix.target }}
