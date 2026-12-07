@@ -45,10 +45,13 @@ func (p *panel) begin(action string) {
 		return
 	}
 	helper := "flowport-engine"
+	engineDir := filepath.Join(filepath.Dir(exe), "engine")
 	if runtime.GOOS == "windows" {
 		helper += ".exe"
+	} else if runtime.GOOS == "darwin" {
+		engineDir = filepath.Join(filepath.Dir(exe), "..", "Resources", "engine")
 	}
-	cmd := exec.Command(filepath.Join(filepath.Dir(exe), "engine", helper), action, "--proxy", strings.TrimSpace(p.Proxy), "--process", strings.TrimSpace(p.Process))
+	cmd := exec.Command(filepath.Join(engineDir, helper), action, "--proxy", strings.TrimSpace(p.Proxy), "--process", strings.TrimSpace(p.Process))
 	prepare(cmd)
 	var diagnostic bytes.Buffer
 	cmd.Stderr = &diagnostic

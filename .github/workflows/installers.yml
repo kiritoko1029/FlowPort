@@ -57,14 +57,17 @@ jobs:
         shell: bash
         run: |
           test "$(uname -m)" = arm64
-          mkdir -p build/installers
+          mkdir -p build/installers build/pkg-root
+          mv build/FlowPort.app build/pkg-root/
           pkg="build/installers/FlowPort-${APP_VERSION}-macOS-arm64.pkg"
-          pkgbuild --component build/FlowPort.app --install-location /Applications \
+          pkgbuild --analyze --root build/pkg-root build/components.plist
+          /usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' build/components.plist
+          pkgbuild --root build/pkg-root --component-plist build/components.plist --install-location /Applications \
             --identifier local.flowport.desktop.pkg --version "$APP_VERSION" "$pkg"
           sudo installer -pkg "$pkg" -target /
           app=/Applications/FlowPort.app
           test -s "$app/Contents/Resources/flowport.icns"
-          "$app/Contents/MacOS/engine/flowport-engine" --help
+          "$app/Contents/Resources/engine/flowport-engine" --help
           lipo -verify_arch arm64 "$app/Contents/MacOS/FlowPort"
       - uses: actions/upload-artifact@v4
         with:

@@ -33,7 +33,9 @@ with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         for name in ("windows-redirector.exe", "WinDivert.dll", "WinDivert64.sys"):
             args += ["--add-data", f"{src / name}{os.pathsep}mitmproxy_windows"]
     subprocess.run(args + [str(root / "engine.py")], cwd=root, check=True)
-    shutil.move(stage / "dist" / "flowport-engine", bin_dir / "engine")
+    engine_dir = bin_dir if windows else bundle / "Contents/Resources"
+    engine_dir.mkdir(exist_ok=True)
+    shutil.move(stage / "dist" / "flowport-engine", engine_dir / "engine")
     shutil.copytree(root / "licenses", bundle / ("licenses" if windows else "Contents/Resources/licenses"))
     if not windows:
         (bundle / "Contents/Info.plist").write_bytes((root / "Info.plist").read_bytes())
